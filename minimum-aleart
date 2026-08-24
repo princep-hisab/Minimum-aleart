@@ -1,0 +1,89 @@
+Problem Statement
+Customers want the ability to check and set  a minimum stock level for each item so they can easily identify products that are running low. Currently, the Item List only displays the available stock quantity and does not provide any threshold comparison or low-stock indication. As a result, users must manually monitor stock levels, increasing the risk of missing items that need replenishment. A visual low-stock alert would help users take timely action and avoid stockouts.	
+2. Solution
+Add a Minimum Stock Quantity field to the Item form (and every inline “Add Item” entry point that creates one), and a Status column on the Item list that evaluates each item's Current Stock against its own Minimum Stock Quantity, showing one of three tiers: In Stock, Below Threshold, or Low Stock. The minimum value itself is shown inline within the badge text, so the user can compare it directly against the existing Stock column without needing a second numeric column.	 	
+This feature applies to Product items only — both quantity-managed and serialized stock modes. Service and Charges item types have no stock concept and are unaffected. The Stock Report is explicitly out of scope for this PRD	
+3. Scope	 	
+Where Minimum Stock Quantity is set
+Main Item form (New Item / Edit Item).
+Inline “Add item” dialogs available from: Purchase Order, Purchase Invoice, Purchase Debit Note, Purchase Credit Note, Sales Quotation, Sales Order, Sales Invoice, Delivery Challan, Sales Credit Note, Sales Debit Note.
+Editing the Minimum Stock Quantity of an existing item is a single-item edit on that item's own record — there is no bulk-edit or dedicated management screen in this scope. 	
+4. System Rules	 	
+4.1 Field definition & validation
+Governing rule: Minimum Stock Quantity must be a value greater than 0. A value of exactly 0 is rejected on the form.
+This removes a tie case that would otherwise exist: if both Minimum Stock Quantity and Current Stock could be 0, an item would simultaneously satisfy “In Stock” (current ≥ minimum) and “Low Stock” (current ≤ 0), with no defined winner. Requiring Minimum Stock Quantity > 0 removes that overlap at the input stage rather than needing a tie-break rule at evaluation time.
+4.2 Applicability by item type and stock mode
+Governing rule: Minimum Stock Quantity is available only for Product-type items, in both of Product's stock-tracking modes.
+Quantity-managed 	Product (Manage Inventory/Stock checked, not Serialized) — Minimum 	Stock Quantity represents a bulk quantity threshold.
+Serialized Product — Minimum Stock Quantity represents the minimum count of serials that should remain in stock, evaluated the same way as a 	bulk quantity.
+Service and 	Charges item types — the field is not shown; these types carry no stock concept in the product at all.
+4.3 Status resolution (evaluation order)
+Governing rule: Status is resolved by checking conditions in a fixed order, and the first condition that matches wins — conditions are not evaluated independently.
+Low Stock: Current Stock ≤ 0. Checked first.
+Below 	Threshold: Current Stock > 0 and Current Stock < Minimum Stock 	Quantity. Checked second.
+In Stock: Current Stock ≥ Minimum Stock Quantity. Checked last, as the 	default when neither of the above match.
+Checking Low Stock first matters specifically because negative stock is allowed in the system (e.g. a sale recorded before its purchase is entered). Without a fixed order, a negative Current Stock value could be misread as satisfying “Below Threshold” instead of the more urgent “Low Stock” tier, understating the severity.
+4.4 Badge display format
+Governing rule: The Status badge displays the tier label followed by the item's own Minimum Stock Quantity value, not the deficit between current and minimum.
+Format: “<Status Label> <Minimum Value>” — for example “Below Threshold 50.” The existing Stock column already shows Current Stock, so placing the Minimum value in the badge lets the user compare the two columns directly without a dedicated numeric column for the minimum.
+4.5 Localization
+Status labels render in Hindi and Gujarati alongside English, matching the item's selected language elsewhere in the product:
+
+Status
+Rule
+Hindi
+Gujarati
+In Stock
+Quantity ≥ Minimum
+स्टॉक में
+સ્ટોકમાં
+Below Threshold (Qty)
+0 < Quantity < Minimum 
+सीमा से कम(Qty)
+મર્યાદાથી ઓછું (Qty)
+Low Stock
+Quantity ≤ 0
+स्टॉक खत्म
+સ્ટોક ખલાસ
+
+4.6 Inline creation consistency
+Governing rule: An item created from any of the ten inline “Add Item” entry points must support setting Minimum Stock Quantity at creation, and must appear correctly on the main Item list's Status column immediately — with no separate sync step.	 		 	
+5. Scenarios
+Scenario 1: Boundary — exactly at minimum
+Given an item has Minimum Stock Quantity 50 and Current Stock exactly 50,
+When the Item list is viewed,
+Then the Status shows “In Stock” — the boundary value itself counts as satisfying the minimum, not as below it.
+Scenario 2: Negative stock is Low Stock, not Below Threshold
+Given an item has Minimum Stock Quantity 50 and Current Stock −5 (allowed via a sale recorded ahead of its purchase),
+When the Item list is viewed,
+Then the Status shows “Low Stock,” not “Below Threshold” — the evaluation order in 4.3 checks Low Stock first regardless of how far below the minimum the value also sits.
+Scenario 3: Badge shows the minimum value, not the deficit
+Given an item has Minimum Stock Quantity 50 and Current Stock 30,
+When the Item list is viewed,
+Then the badge reads “Below Threshold 50,” not “Below Threshold 20” — the number shown is always the item's own minimum, never the gap.
+Scenario 4: Serialized product uses serial count, not a bulk quantity
+Given a Serialized Product has Minimum Stock Quantity 10 and currently has 7 serials in stock,
+When the Item list is viewed,
+Then the Status shows “Below Threshold 10,” computed from the count of remaining serials, the same way a bulk-quantity item's Current Stock would be evaluated.
+Scenario 5: Zero is rejected at entry, not handled as a tie at evaluation
+Given a user is creating or editing an item and enters 0 into Minimum Stock Quantity,
+When the user attempts to save,
+Then the form blocks the save with a validation message — the Minimum=0/Current=0 tie described in 4.1 can never occur, because the input that would create it is rejected upfront.
+Scenario 6: Item created inline from a transaction reflects immediately
+Given a user creates a new Product item inline from within a Purchase Invoice, setting Minimum Stock Quantity 25,
+When the user then opens the main Item list,
+Then the new item appears with the correct Status badge reflecting its Current Stock against the 25 minimum — with no separate refresh or sync step needed.
+Scenario 7: Service item has no Minimum Stock Quantity field
+Given a user is creating a Service-type item,
+When the item form is displayed,
+Then no Minimum Stock Quantity field is shown — Service items carry no stock concept.
+ 	
+6. Design Decisions
+Why the badge shows the minimum value instead of a separate numeric column
+The customer's original ask was interpreted as needing two plain numeric columns (Minimum Stock, current Quantity) for an early-warning view. A second numeric column is unnecessary because the Stock column already exists — putting the minimum inline in the badge text achieves the same comparison (current vs. minimum, side by side) without adding a column that duplicates information already on the row.
+Why Minimum Stock Quantity must be greater than 0, instead of allowing 0 with a tie-break rule
+A tie-break rule (e.g. “Low Stock wins over In Stock when both match”) would work, but it treats a genuinely ambiguous input (a minimum of 0 arguably means “no minimum”) as if it were a meaningful business case worth resolving. Rejecting 0 at entry removes the ambiguity at its source instead of papering over it downstream, and a minimum of 0 wasn't a real use case raised by the customer in the first place.
+Why percentage-below-minimum sorting was evaluated and then descoped
+A plain sort on the Stock column doesn't account for each item's own minimum — an item at 10/50 stock is more urgent than one at 40/50, but raw-stock sort ranks them the other way. Percentage-below-minimum sorting was designed to fix this and matches or exceeds what mainstream competitors (Zoho, Vyapar) offer, since they use flat threshold alerts with no urgency ranking at all. It was not included in this PRD because the current system does not support this class of computed/derived sort, which is a feasibility gap outside this feature's scope — see Open Questions.
+
+
